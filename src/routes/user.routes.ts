@@ -24,7 +24,8 @@ import {
   updateProfile,
 } from '../controllers/user.controller';
 import { requireRole } from '../middleware/requireRole';
-import { authRateLimiter } from '../middleware/rateLimiter';
+import { aiRateLimiter, authRateLimiter } from '../middleware/rateLimiter';
+import { userAiAssistant } from '../controllers/ai.controller';
 
 const router = Router();
 
@@ -64,5 +65,6 @@ router.get('/profile', requireRole('user'), getProfile);
 router.patch('/profile', requireRole('user'), updateProfile);
 
 router.get('/sync', getUserSync);
+router.post('/ai/assistant', aiRateLimiter, userAiAssistant);
 
 export default router;

@@ -81,3 +81,23 @@ Jika tidak ingin install XAMPP di laptop, Anda bisa memakai **MySQL Cloud Gratis
 1. Salin `.env.example` menjadi `.env`.
 2. Ubah `DB_DRIVER=mysql` dan isi `DATABASE_URL="mysql://user:pass@host:port/sriwedari_db"`.
 3. Buka **Extension MySQL** di IDE Anda dan jalankan file [`sql/schema.sql`](./sql/schema.sql) (atau biarkan server otomatis menjalankannya saat startup).
+
+---
+
+## ✨ Fitur AI (Gemini API Grounded)
+- **User AI (`POST /api/user/ai/assistant`):** *Empu Sriwedari AI* — pemandu budaya, filosofi tarian, rekomendasi busana adat siap sewa, & jadwal pentas memakai `GEMINI_API_KEY_USER` dengan data katalog nyata.
+- **Admin AI (`POST /api/admin/ai/assistant`):** *Kurator Sriwedari AI* — ringkasan operasional sanggar, stok menipis, antrean QC, & asisten draf narasi (dilindungi `requireRole('admin')`) memakai `GEMINI_API_KEY_ADMIN`.
+
+---
+
+## 🚀 Deploy ke Render (Production API)
+1. Push repositori ini ke GitHub (sudah dilengkapi [`render.yaml`](./render.yaml)).
+2. Di **Render Dashboard** -> **New +** -> **Web Service** (atau **Blueprint**), pilih repo `sriwedari-backend`.
+3. Pastikan environment variables berikut terisi di Render:
+   - `NODE_ENV=production`
+   - `DB_DRIVER=json` (atau `mysql` + `DATABASE_URL` untuk database permanen)
+   - `CORS_ORIGIN=https://<project-flutter-anda>.vercel.app,https://*.vercel.app`
+   - `GEMINI_API_KEY_USER=<API_KEY_USER>`
+   - `GEMINI_API_KEY_ADMIN=<API_KEY_ADMIN>`
+   - `GEMINI_MODEL=gemini-2.5-flash`
+4. Setelah live, cek `https://<service-anda>.onrender.com/health` mengembalikan `status: "healthy"`.

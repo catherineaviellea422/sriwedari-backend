@@ -43,3 +43,9 @@ export const authRateLimiter = createRateLimiter({
   max: 30,
   message: 'Terlalu banyak percobaan login/registrasi. Tunggu 1 menit.',
 });
+
+export const aiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 30,
+  message: 'Permintaan Asisten AI sedang ramai. Tunggu sebentar ya.',
+});

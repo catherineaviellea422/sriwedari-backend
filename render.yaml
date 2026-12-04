@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: sriwedari-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: DB_DRIVER
+        value: json
+      - key: CORS_ORIGIN
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY_USER
+        sync: false
+      - key: GEMINI_API_KEY_ADMIN
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

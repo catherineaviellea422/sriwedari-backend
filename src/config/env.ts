@@ -18,4 +18,9 @@ export const env = {
   DB_NAME: process.env.DB_NAME || 'sriwedari_db',
   RATE_LIMIT_WINDOW_MS: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
   RATE_LIMIT_MAX: Number(process.env.RATE_LIMIT_MAX || 200),
+  GEMINI_API_KEY_USER:
+    process.env.GEMINI_API_KEY_USER || process.env.GEMINI_API_KEY || '',
+  GEMINI_API_KEY_ADMIN:
+    process.env.GEMINI_API_KEY_ADMIN || process.env.GEMINI_API_KEY || '',
+  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
 };

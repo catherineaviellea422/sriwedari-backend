@@ -28,7 +28,8 @@ import { bookTicket, gateCheckin, getTicketsOrSeats } from '../controllers/ticke
 import { deleteCoupon, listCoupons, saveCoupon } from '../controllers/payments.controller';
 import { deleteReview, listAdminReviews, moderateReview } from '../controllers/reviews.controller';
 import { requireRole } from '../middleware/requireRole';
-import { authRateLimiter } from '../middleware/rateLimiter';
+import { aiRateLimiter, authRateLimiter } from '../middleware/rateLimiter';
+import { adminAiAssistant } from '../controllers/ai.controller';
 
 const router = Router();
 
@@ -41,6 +42,7 @@ router.post('/auth/logout', logout);
 router.use(requireRole('admin'));
 
 router.get('/analytics', getAnalytics);
+router.post('/ai/assistant', aiRateLimiter, adminAiAssistant);
 router.get('/audit', getAuditLogs);
 router.get('/sync', getAdminSync);
 
