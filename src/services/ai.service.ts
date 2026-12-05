@@ -115,10 +115,6 @@ async function callGeminiStructured<T>(
   const cleanKey = apiKey.trim();
   if (!cleanKey) return null;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    env.GEMINI_MODEL
-  )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-
   const contents = [
     ...sanitizeHistory(history),
     {
@@ -127,53 +123,78 @@ async function callGeminiStructured<T>(
     },
   ];
 
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+  const requestBody = JSON.stringify({
+    system_instruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents,
+    generationConfig: {
+      temperature: 0.45,
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+      thinkingConfig: {
+        thinkingBudget: 0,
       },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: systemInstruction }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.45,
-          maxOutputTokens: 950,
-          responseMimeType: 'application/json',
-        },
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
+    },
+  });
 
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      logger.warn(`Gemini API returned ${response.status}: ${errText.slice(0, 240)}`);
-      return null;
+  const candidateModels = Array.from(
+    new Set([env.GEMINI_MODEL, 'gemini-2.5-flash-lite'])
+  );
+
+  for (let attempt = 0; attempt < candidateModels.length; attempt += 1) {
+    const modelName = candidateModels[attempt];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: requestBody,
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        logger.warn(
+          `Gemini model ${modelName} returned ${response.status}: ${errText.slice(0, 240)}`
+        );
+        if ((response.status === 429 || response.status >= 500) && attempt < candidateModels.length - 1) {
+          continue;
+        }
+        return null;
+      }
+
+      const payload = (await response.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{ text?: string }>;
+          };
+        }>;
+      };
+
+      const rawText = payload.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || '')
+        .join('')
+        .trim();
+
+      if (!rawText) {
+        if (attempt < candidateModels.length - 1) continue;
+        return null;
+      }
+      return JSON.parse(stripJsonFences(rawText)) as T;
+    } catch (err) {
+      logger.warn(`Gemini model ${modelName} failed`, {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      if (attempt === candidateModels.length - 1) return null;
     }
-
-    const payload = (await response.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-    };
-
-    const rawText = payload.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || '')
-      .join('')
-      .trim();
-
-    if (!rawText) return null;
-    return JSON.parse(stripJsonFences(rawText)) as T;
-  } catch (err) {
-    logger.warn('Gemini AI request failed, using grounded fallback', {
-      message: err instanceof Error ? err.message : String(err),
-    });
-    return null;
   }
+  return null;
 }
 
 function formatRupiah(amount: number): string {
@@ -276,9 +297,11 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
     }))
     .sort((a, b) => b.score - a.score || b.g.likes - a.g.likes);
 
-  const wantsCostume = /kostum|busana|baju|sewa|harga|ukuran|pakai|wisuda|tari/.test(q);
+  const wantsCostume = /kostum|busana|baju|sewa|harga|ukuran|pakai|wisuda/.test(q);
   const wantsEvent = /jadwal|pentas|tiket|wayang|kursi|nonton|show|pertunjukan/.test(q);
   const wantsPromo = /kupon|promo|diskon|murah|hemat/.test(q);
+  const wantsPhilosophy = /filosofi|makna|sejarah|cerita|asal|tentang|apa itu|tari/.test(q);
+  const wantsDeposit = /deposit|jaminan|syarat|aturan|ketentuan|qc/.test(q);
 
   if (wantsEvent && events.length > 0) {
     const evt = events[0];
@@ -324,9 +347,19 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
       ? ` Saat ini tersedia kode promo aktif ${coupons.map((c) => `${c.code} (${c.description || ''})`).join(', ')}.`
       : '';
 
-  const reply = wantsEvent && events[0]
-    ? `Tentu! Pagelaran terdekat adalah "${events[0].title}" pada ${events[0].date} pukul ${events[0].time} di ${events[0].location} dengan sisa ${Math.max(0, events[0].quota - events[0].booked)} kursi.${promoNote} Anda dapat langsung memilih kursi lewat kartu di bawah.`
-    : `Salam budaya dari Galeri Sriwedari. Berikut kurasi arsip tari dan busana adat yang paling relevan dengan kebutuhan Anda (${costumes.filter((c) => c.stock > 0).length} busana siap sewa & ${events.length} jadwal pentas aktif).${promoNote} Ketuk kartu di bawah untuk melihat detail atau langsung memesan.`;
+  const settings = ServerDB.getSettings('user');
+  const topGallery = matchedGalleries[0];
+
+  let reply: string;
+  if (wantsPhilosophy && topGallery && topGallery.score > 0) {
+    reply = `${topGallery.g.title} (${topGallery.g.origin}): ${topGallery.g.description}${promoNote}`;
+  } else if (wantsDeposit) {
+    reply = `Untuk penyewaan busana adat di Galeri Sriwedari, terdapat uang jaminan (deposit) standar sebesar ${formatRupiah(settings.depositFee)} per pesanan yang akan dikembalikan sesuai hasil inspeksi QC retur (Grade A dikembalikan penuh 100%).${promoNote}`;
+  } else if (wantsEvent && events[0]) {
+    reply = `Tentu! Pagelaran terdekat adalah "${events[0].title}" pada ${events[0].date} pukul ${events[0].time} di ${events[0].location} dengan sisa ${Math.max(0, events[0].quota - events[0].booked)} kursi.${promoNote} Anda dapat langsung memilih kursi lewat kartu di bawah.`;
+  } else {
+    reply = `Salam budaya dari Galeri Sriwedari. Berikut kurasi arsip tari dan busana adat yang paling relevan dengan kebutuhan Anda (${costumes.filter((c) => c.stock > 0).length} busana siap sewa & ${events.length} jadwal pentas aktif).${promoNote} Ketuk kartu di bawah untuk melihat detail atau langsung memesan.`;
+  }
 
   return {
     source: 'fallback',
