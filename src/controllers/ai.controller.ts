@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { getSessionFromReq } from '../middleware/auth';
 import {
   AiChatTurn,
   askAdminAiAssistant,
@@ -34,11 +35,13 @@ export async function userAiAssistant(req: Request, res: Response) {
   const history = parseHistory(req.body?.history);
   const contextRoute =
     typeof req.body?.contextRoute === 'string' ? req.body.contextRoute : '/dashboard';
+  const session = await getSessionFromReq(req);
 
   const result = await askUserAiAssistant({
     message,
     history,
     contextRoute,
+    userSession: session?.role === 'user' ? session : undefined,
   });
 
   return res.json({ success: true, data: result });

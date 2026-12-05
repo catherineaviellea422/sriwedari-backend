@@ -113,6 +113,37 @@ test('POST /api/user/ai/assistant memvalidasi input kosong (400) dan menjawab pe
   assert.ok(Array.isArray(body.data.followUps));
 });
 
+test('POST /api/user/ai/assistant menjawab konten lengkap portal user & personalisasi user login', async () => {
+  const userLoginRes = await fetch(`${baseUrl}/api/user/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'oliv@example.com', password: 'rahasia123' }),
+  });
+  assert.equal(userLoginRes.status, 200);
+  const loginData = (await userLoginRes.json()) as { success: boolean; token: string };
+  assert.ok(loginData.token);
+
+  const historyRes = await fetch(`${baseUrl}/api/user/ai/assistant`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${loginData.token}`,
+    },
+    body: JSON.stringify({
+      message: 'Ceritakan sejarah Taman Sriwedari 1899 dan Dewan Kurator serta status tiket saya',
+      contextRoute: '/tentang/sejarah',
+    }),
+  });
+  assert.equal(historyRes.status, 200);
+  const historyBody = (await historyRes.json()) as {
+    success: boolean;
+    data: { reply: string; recommendations: Array<{ route: string }> };
+  };
+  assert.equal(historyBody.success, true);
+  assert.ok(historyBody.data.reply.length > 20);
+  assert.ok(Array.isArray(historyBody.data.recommendations));
+});
+
 test('POST /api/admin/ai/assistant ditolak (401) tanpa login admin', async () => {
   const res = await fetch(`${baseUrl}/api/admin/ai/assistant`, {
     method: 'POST',

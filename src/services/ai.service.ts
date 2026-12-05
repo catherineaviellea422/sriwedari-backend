@@ -1,6 +1,11 @@
 import { env } from '../config/env';
 import { ServerDB } from '../db';
 import { logger } from '../logger';
+import { SessionPayload } from '../types/models';
+import {
+  USER_PORTAL_PAGES,
+  USER_PORTAL_STATIC_KNOWLEDGE,
+} from './sriwedari-knowledge';
 
 export interface AiChatTurn {
   role: 'user' | 'assistant';
@@ -8,7 +13,7 @@ export interface AiChatTurn {
 }
 
 export interface UserAiRecommendation {
-  type: 'costume' | 'gallery' | 'event';
+  type: 'costume' | 'gallery' | 'event' | 'page';
   id: string;
   title: string;
   subtitle: string;
@@ -225,7 +230,19 @@ function buildUserRecommendationsFromIds(
         ? rec.reason.trim()
         : 'Selaras dengan minat Anda';
 
-    if (rec.type === 'costume') {
+    if (rec.type === 'page') {
+      const page = USER_PORTAL_PAGES[rec.id];
+      if (!page) continue;
+      seen.add(dedupKey);
+      resolved.push({
+        type: 'page',
+        id: page.id,
+        title: page.title,
+        subtitle: page.subtitle,
+        reason,
+        route: page.route,
+      });
+    } else if (rec.type === 'costume') {
       const c = costumeMap.get(rec.id);
       if (!c) continue;
       seen.add(dedupKey);
@@ -270,12 +287,79 @@ function buildUserRecommendationsFromIds(
   return resolved;
 }
 
-function buildUserFallbackResponse(message: string): UserAiResponse {
+function buildUserAccountSnapshot(session?: SessionPayload) {
+  if (!session || session.role !== 'user') return null;
+
+  const account = ServerDB.getUserById(session.id, 'user');
+  const orders = ServerDB.getOrders('user')
+    .filter(
+      (o) =>
+        o.userId === session.id ||
+        o.userName === session.name ||
+        o.userEmail?.toLowerCase() === session.email.toLowerCase()
+    )
+    .slice(0, 6)
+    .map((o) => ({
+      id: o.id,
+      costumeName: o.costumeName,
+      startDate: o.startDate,
+      durationDays: o.duration,
+      totalPrice: o.totalPrice,
+      depositFee: o.depositFee,
+      status: o.status,
+      paymentMethod: o.paymentMethod,
+      hasPaymentProof: Boolean(o.paymentProof),
+      qcStatus: o.qcStatus || 'Pending',
+      refundAmount: o.refundAmount ?? null,
+    }));
+
+  const tickets = ServerDB.getTickets('user')
+    .filter((t) => t.userId === session.id || t.userName === session.name)
+    .slice(0, 6)
+    .map((t) => ({
+      bookingCode: t.bookingCode,
+      eventTitle: t.eventTitle,
+      zone: t.zone,
+      seats: t.seats,
+      quantity: t.quantity,
+      totalPrice: t.totalPrice,
+      status: t.status,
+    }));
+
+  const galleries = new Map(ServerDB.getGalleries('user').map((g) => [g.id, g.title]));
+  const costumes = new Map(ServerDB.getCostumes('user').map((c) => [c.id, c.name]));
+  const wishlists = ServerDB.getWishlist(session.id).map((w) => ({
+    targetType: w.targetType,
+    targetId: w.targetId,
+    title:
+      (w.targetType === 'costume'
+        ? costumes.get(w.targetId)
+        : galleries.get(w.targetId)) || w.targetId,
+  }));
+
+  return {
+    sedangLoginSebagai: {
+      nama: account?.name || session.name,
+      email: account?.email || session.email,
+      poinBudaya: account?.points ?? 0,
+    },
+    pesananSaya: orders,
+    tiketSaya: tickets,
+    wishlistSaya: wishlists,
+  };
+}
+
+function buildUserFallbackResponse(
+  message: string,
+  userSession?: SessionPayload
+): UserAiResponse {
   const q = message.toLowerCase();
   const galleries = ServerDB.getGalleries('user');
   const costumes = ServerDB.getCostumes('user');
   const events = ServerDB.getEvents('user');
   const coupons = ServerDB.getCoupons('user');
+  const settings = ServerDB.getSettings('user');
+  const accountSnap = buildUserAccountSnapshot(userSession);
 
   const recommendations: UserAiRecommendation[] = [];
   const tokens = q.split(/\s+/).filter((t) => t.length >= 3);
@@ -297,11 +381,42 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
     }))
     .sort((a, b) => b.score - a.score || b.g.likes - a.g.likes);
 
+  const wantsPersonal = /saya|pesanan|order|tiket saya|kursi saya|poin|wishlist|favorit|profil|akun saya/.test(q);
+  const wantsHistory = /sejarah|1899|pakubuwana|kebon r[ao]j[ao]|asal muasal|gedung wayang/.test(q);
+  const wantsCurators = /kurator|empu|maestro|sutradara|sasangka|condrowati|anom/.test(q);
+  const wantsAboutLocation = /alamat|lokasi|jam buka|buka jam|operasional|kontak|telepon|email sanggar|tentang sriwedari/.test(q);
+  const wantsGending = /gending|gamelan|laras|ladrang|ketawang subakastawa|ayak-ayak|audio|musik/.test(q);
+  const wantsBlog = /warta|artikel|blog|bacaan/.test(q);
   const wantsCostume = /kostum|busana|baju|sewa|harga|ukuran|pakai|wisuda/.test(q);
   const wantsEvent = /jadwal|pentas|tiket|wayang|kursi|nonton|show|pertunjukan/.test(q);
   const wantsPromo = /kupon|promo|diskon|murah|hemat/.test(q);
-  const wantsPhilosophy = /filosofi|makna|sejarah|cerita|asal|tentang|apa itu|tari/.test(q);
+  const wantsPhilosophy = /filosofi|makna|cerita|asal|tentang|apa itu|tari/.test(q);
   const wantsDeposit = /deposit|jaminan|syarat|aturan|ketentuan|qc/.test(q);
+
+  const pushPageRec = (pageId: string, reason: string) => {
+    const p = USER_PORTAL_PAGES[pageId];
+    if (p) {
+      recommendations.push({
+        type: 'page',
+        id: p.id,
+        title: p.title,
+        subtitle: p.subtitle,
+        reason,
+        route: p.route,
+      });
+    }
+  };
+
+  if (wantsPersonal && accountSnap) {
+    pushPageRec('profile', 'Lihat detail lengkap pesanan sewa & poin Anda');
+    if (accountSnap.tiketSaya.length > 0) {
+      pushPageRec('tickets', 'Buka E-Tiket QR Boarding Pass Anda');
+    }
+  }
+  if (wantsHistory) pushPageRec('history', 'Kronik lengkap Taman Sriwedari sejak 1899');
+  if (wantsCurators) pushPageRec('curators', 'Kenali para Kurator & Maestro Sriwedari');
+  if (wantsAboutLocation) pushPageRec('about', 'Informasi alamat, jam layanan & visi Sriwedari');
+  if (wantsBlog) pushPageRec('blog', 'Baca kumpulan artikel Warta Budaya Sriwedari');
 
   if (wantsEvent && events.length > 0) {
     const evt = events[0];
@@ -315,7 +430,7 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
     });
   }
 
-  if (wantsCostume || recommendations.length === 0) {
+  if ((wantsCostume || recommendations.length === 0) && matchedCostumes.length > 0) {
     for (const item of matchedCostumes.slice(0, 2)) {
       if (item.c.stock > 0 || matchedCostumes[0]?.score > 0) {
         recommendations.push({
@@ -344,21 +459,36 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
 
   const promoNote =
     wantsPromo && coupons.length > 0
-      ? ` Saat ini tersedia kode promo aktif ${coupons.map((c) => `${c.code} (${c.description || ''})`).join(', ')}.`
+      ? ` Kupon aktif: ${coupons.map((c) => `${c.code} (${c.description || ''})`).join(', ')}.`
       : '';
 
-  const settings = ServerDB.getSettings('user');
   const topGallery = matchedGalleries[0];
-
   let reply: string;
-  if (wantsPhilosophy && topGallery && topGallery.score > 0) {
+
+  if (wantsPersonal && accountSnap) {
+    const orderInfo = accountSnap.pesananSaya[0]
+      ? `Pesanan terbaru: ${accountSnap.pesananSaya[0].id} (${accountSnap.pesananSaya[0].costumeName}) berstatus "${accountSnap.pesananSaya[0].status}".`
+      : 'Belum ada pesanan sewa busana.';
+    const ticketInfo = accountSnap.tiketSaya[0]
+      ? ` Tiket aktif: ${accountSnap.tiketSaya[0].bookingCode} (${accountSnap.tiketSaya[0].eventTitle}, Zona ${accountSnap.tiketSaya[0].zone}, Kursi ${accountSnap.tiketSaya[0].seats.join(', ')}).`
+      : ' Belum ada tiket pentas.';
+    reply = `Halo ${accountSnap.sedangLoginSebagai.nama}, Anda memiliki ${accountSnap.sedangLoginSebagai.poinBudaya} Poin Budaya dan ${accountSnap.wishlistSaya.length} item wishlist. ${orderInfo}${ticketInfo}`;
+  } else if (wantsHistory) {
+    reply = `Taman Sriwedari berdiri pada 1899 di era Sri Susuhunan Pakubuwana X sebagai Kebon Rojo untuk keluarga istana dan rakyat, lalu melahirkan Gedung Wayang Orang pada 1910 dengan pentas tari dan pewayangan setiap malam.`;
+  } else if (wantsCurators) {
+    reply = `Dewan Kurator Galeri Sriwedari dipimpin oleh ${USER_PORTAL_STATIC_KNOWLEDGE.dewanKurator.map((c) => `${c.nama} (${c.peran})`).join('; ')}.`;
+  } else if (wantsAboutLocation) {
+    reply = `${settings.galleryName} beralamat di ${settings.location}. Jam operasional: ${settings.openHours}. Kontak: ${settings.phone} / ${settings.email}.`;
+  } else if (wantsGending) {
+    reply = `Pilihan gending pengiring di halaman detail galeri: ${USER_PORTAL_STATIC_KNOWLEDGE.rekomendasiGendingPengiring.map((g) => `${g.nama} (${g.laras}) — ${g.karakter}`).join('; ')}.`;
+  } else if (wantsPhilosophy && topGallery && topGallery.score > 0) {
     reply = `${topGallery.g.title} (${topGallery.g.origin}): ${topGallery.g.description}${promoNote}`;
   } else if (wantsDeposit) {
-    reply = `Untuk penyewaan busana adat di Galeri Sriwedari, terdapat uang jaminan (deposit) standar sebesar ${formatRupiah(settings.depositFee)} per pesanan yang akan dikembalikan sesuai hasil inspeksi QC retur (Grade A dikembalikan penuh 100%).${promoNote}`;
+    reply = `Uang jaminan (deposit) sewa standar sebesar ${formatRupiah(settings.depositFee)} per pesanan, dikembalikan sesuai inspeksi QC retur (Grade A dikembalikan penuh 100%). ${settings.terms}${promoNote}`;
   } else if (wantsEvent && events[0]) {
-    reply = `Tentu! Pagelaran terdekat adalah "${events[0].title}" pada ${events[0].date} pukul ${events[0].time} di ${events[0].location} dengan sisa ${Math.max(0, events[0].quota - events[0].booked)} kursi.${promoNote} Anda dapat langsung memilih kursi lewat kartu di bawah.`;
+    reply = `Pagelaran terdekat: "${events[0].title}" pada ${events[0].date} pukul ${events[0].time} di ${events[0].location} (sisa ${Math.max(0, events[0].quota - events[0].booked)} kursi, mulai ${formatRupiah(events[0].price)}).${promoNote}`;
   } else {
-    reply = `Salam budaya dari Galeri Sriwedari. Berikut kurasi arsip tari dan busana adat yang paling relevan dengan kebutuhan Anda (${costumes.filter((c) => c.stock > 0).length} busana siap sewa & ${events.length} jadwal pentas aktif).${promoNote} Ketuk kartu di bawah untuk melihat detail atau langsung memesan.`;
+    reply = `Salam budaya dari Galeri Sriwedari. Saat ini tersedia ${galleries.length} arsip tarian, ${costumes.filter((c) => c.stock > 0).length} busana siap sewa, ${events.length} jadwal pentas aktif, serta Warta Budaya & Kronik Sejarah 1899.${promoNote} Ketuk kartu di bawah untuk langsung menuju halamannya.`;
   }
 
   return {
@@ -369,8 +499,8 @@ function buildUserFallbackResponse(message: string): UserAiResponse {
     recommendations: recommendations.slice(0, 3),
     followUps: [
       'Rekomendasikan busana adat yang stoknya tersedia',
-      'Jadwal Wayang Orang terdekat & harga tiket VIP',
-      'Ceritakan filosofi Tari Bedhaya Ketawang',
+      'Ceritakan sejarah Taman Sriwedari 1899 & Dewan Kurator',
+      userSession ? 'Cek status pesanan & e-tiket saya' : 'Jadwal Wayang Orang terdekat & harga tiket VIP',
     ],
   };
 }
@@ -379,61 +509,105 @@ export async function askUserAiAssistant(params: {
   message: string;
   history?: AiChatTurn[];
   contextRoute?: string;
+  userSession?: SessionPayload;
 }): Promise<UserAiResponse> {
   const galleries = ServerDB.getGalleries('user');
+  const categories = ServerDB.getCategories('user');
   const costumes = ServerDB.getCostumes('user');
   const events = ServerDB.getEvents('user');
   const coupons = ServerDB.getCoupons('user');
   const settings = ServerDB.getSettings('user');
+  const reviews = ServerDB.getReviews(undefined, 'user').slice(0, 12);
+  const accountSnap = buildUserAccountSnapshot(params.userSession);
 
   const catalogSnapshot = {
     activeRoute: params.contextRoute || '/dashboard',
-    depositFeeDefault: settings.depositFee,
-    galleries: galleries.slice(0, 12).map((g) => ({
+    informasiSanggar: {
+      nama: settings.galleryName,
+      tagline: settings.tagline,
+      jamBuka: settings.openHours,
+      alamat: settings.location,
+      telepon: settings.phone,
+      email: settings.email,
+      depositStandar: settings.depositFee,
+      aturanSewa: settings.terms,
+    },
+    kategoriSeni: categories.map((c) => ({
+      name: c.name,
+      description: c.description,
+      count: c.count,
+    })),
+    arsipGaleriDanTarian: galleries.map((g) => ({
       id: g.id,
       title: g.title,
       category: g.categoryName,
+      type: g.type,
       origin: g.origin,
       costumeId: g.costumeId || null,
-      summary: g.description.slice(0, 180),
+      likes: g.likes,
+      views: g.views,
+      description: g.description,
     })),
-    costumes: costumes.slice(0, 14).map((c) => ({
+    busanaAdatSewa: costumes.map((c) => ({
       id: c.id,
       name: c.name,
       category: c.category,
       pricePerDay: c.price,
       stock: c.stock,
       sizes: c.sizes,
+      sizeStocks: c.sizeStocks || null,
       origin: c.origin || '',
-      summary: c.description.slice(0, 140),
+      rating: c.rating,
+      reviewCount: c.reviewCount || 0,
+      description: c.description,
     })),
-    events: events.slice(0, 8).map((e) => ({
+    jadwalPentasDanTiket: events.map((e) => ({
       id: e.id,
       title: e.title,
       date: e.date,
       time: e.time,
       location: e.location,
       basePrice: e.price,
+      quota: e.quota,
+      booked: e.booked,
       remainingSeats: Math.max(0, e.quota - e.booked),
       zonePrices: e.zonePrices || null,
+      description: e.description,
     })),
-    activeCoupons: coupons.map((c) => ({
+    kuponPromoAktif: coupons.map((c) => ({
       code: c.code,
       type: c.type,
       value: c.value,
       minOrder: c.minOrder,
+      expiresAt: c.expiresAt,
+      description: c.description || '',
     })),
+    ulasanTerpilih: reviews.map((r) => ({
+      targetId: r.targetId,
+      targetType: r.targetType,
+      userName: r.userName,
+      rating: r.rating,
+      comment: r.comment,
+    })),
+    kontenEdukasiDanPortalUser: USER_PORTAL_STATIC_KNOWLEDGE,
+    akunPenggunaSaatIni: accountSnap,
   };
 
+  const validPageIds = Object.keys(USER_PORTAL_PAGES).join(', ');
   const systemInstruction = [
-    'Anda adalah "Empu Sriwedari AI", asisten kurator budaya & layanan pengunjung resmi Galeri Sriwedari Surakarta.',
-    'Tugas Anda: menjawab pertanyaan seni tari Nusantara, merekomendasikan busana adat sewa, menjelaskan syarat deposit/kupon, dan menginfokan jadwal Wayang Orang dengan bahasa Indonesia yang hangat, elegan, singkat, dan faktual.',
+    'Anda adalah "Empu Sriwedari AI", asisten serbabisa resmi bagi pengunjung & pengguna yang login di aplikasi Galeri Sriwedari Surakarta.',
+    'Anda menguasai SELURUH isi portal pengguna: arsip tarian & filosofinya, warta budaya, sejarah 1899, dewan kurator, gending gamelan pengiring, sewa busana adat & stok/harga/ukuran, jadwal pentas Wayang Orang & harga zona kursi VIP/Reguler/Balkon, kupon promo, jam buka/lokasi, panduan fitur aplikasi, serta status akun pengguna yang sedang login (pesanan, e-tiket, poin budaya, wishlist) jika tersedia di JSON.',
     'ATURAN KETAT:',
-    '1. Hanya rekomendasikan ID kostum, galeri, atau jadwal yang BENAR-BENAR ADA dalam JSON katalog berikut. Dilarang mengarang ID, harga, atau stok.',
-    '2. Jawab selalu dalam JSON valid dengan skema:',
-    '{ "reply": string, "recommendations": [{ "type": "costume"|"gallery"|"event", "id": string, "reason": string }], "followUps": [string, string, string] }',
-    '3. Maksimal 3 item recommendations dan 3 followUps singkat.',
-    `DATA KATALOG NYATA: ${JSON.stringify(catalogSnapshot)}`,
+    '1. Jawab dalam bahasa Indonesia yang hangat, jelas, faktual, dan ringkas sesuai data JSON berikut. Jangan mengarang fakta, harga, stok, jadwal, atau data pesanan di luar JSON.',
+    '2. Untuk recommendations, hanya boleh menggunakan ID yang BENAR-BENAR ADA:',
+    '   - type "costume": id dari busanaAdatSewa',
+    '   - type "gallery": id dari arsipGaleriDanTarian',
+    '   - type "event": id dari jadwalPentasDanTiket',
+    `   - type "page": id halaman portal dari daftar resmi ini: ${validPageIds}`,
+    '3. Jawab selalu dalam JSON valid dengan skema:',
+    '{ "reply": string, "recommendations": [{ "type": "costume"|"gallery"|"event"|"page", "id": string, "reason": string }], "followUps": [string, string, string] }',
+    '4. Maksimal 3 recommendations dan 3 followUps singkat.',
+    `DATA LENGKAP PORTAL PENGGUNA: ${JSON.stringify(catalogSnapshot)}`,
   ].join('\n');
 
   const geminiResult = await callGeminiStructured<RawGeminiUserPayload>(
@@ -444,7 +618,7 @@ export async function askUserAiAssistant(params: {
   );
 
   if (!geminiResult || typeof geminiResult.reply !== 'string' || !geminiResult.reply.trim()) {
-    return buildUserFallbackResponse(params.message);
+    return buildUserFallbackResponse(params.message, params.userSession);
   }
 
   const recommendations = buildUserRecommendationsFromIds(
@@ -472,8 +646,8 @@ export async function askUserAiAssistant(params: {
         ? followUps
         : [
             'Busana apa yang cocok untuk acara resmi?',
-            'Cek jadwal pentas Wayang Orang terdekat',
-            'Bagaimana sistem deposit sewa busana?',
+            'Ceritakan sejarah Taman Sriwedari 1899',
+            accountSnap ? 'Bagaimana status pesanan & tiket saya?' : 'Cek jadwal pentas Wayang Orang terdekat',
           ],
   };
 }
