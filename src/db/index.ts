@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import {
   GalleryItem,
@@ -37,6 +38,7 @@ import {
 import { adjustStockForOrder } from '../lib/stock';
 import { computeHoldExpiresAt, formatShortTimestamp, formatTimestamp, isExpiredIso } from '../lib/dates';
 import { evaluateCouponDiscount } from '../lib/payment';
+import { UPLOADS_DIR } from '../lib/upload';
 import { logger } from '../logger';
 import { env } from '../config/env';
 import {
@@ -89,11 +91,12 @@ export interface AnalyticsSummary {
   weeklyVisitors: AnalyticsSnapshotItem[];
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'sriwedari-data')
+  : path.join(process.cwd(), 'data');
 const USER_DB_FILE = path.join(DATA_DIR, 'sriwedari-user-db.json');
 const ADMIN_DB_FILE = path.join(DATA_DIR, 'sriwedari-admin-db.json');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'sriwedari-db.json');
-const UPLOADS_DIR = path.join(process.cwd(), 'public', 'uploads');
 
 function clone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));

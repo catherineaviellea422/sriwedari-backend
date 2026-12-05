@@ -90,7 +90,22 @@ Jika tidak ingin install XAMPP di laptop, Anda bisa memakai **MySQL Cloud Gratis
 
 ---
 
-## 🚀 Deploy ke Render (Production API)
+## 🚀 Deploy ke Vercel (Gratis Tanpa Kartu Kredit — Disarankan)
+Repositori ini sudah dilengkapi [`api/index.ts`](./api/index.ts) dan [`vercel.json`](./vercel.json).
+1. Buka **Vercel Dashboard** -> **Add New Project** -> Import `catherineaviellea422/sriwedari-backend`.
+2. Di **Environment Variables**, isi:
+   - `NODE_ENV` = `production`
+   - `DB_DRIVER` = `json` *(atau `mysql` + `DATABASE_URL` untuk database permanen)*
+   - `CORS_ORIGIN` = `https://*.vercel.app`
+   - `SESSION_SECRET` = string acak panjang
+   - `GEMINI_API_KEY_ADMIN` = *(key #1)*
+   - `GEMINI_API_KEY_USER` = *(key #2)*
+   - `GEMINI_MODEL` = `gemini-2.5-flash`
+3. Klik **Deploy** -> setelah live, buka `https://<backend-anda>.vercel.app/health`.
+
+---
+
+## 🚀 Alternatif Deploy ke Render (Production API)
 1. Push repositori ini ke GitHub (sudah dilengkapi [`render.yaml`](./render.yaml)).
 2. Di **Render Dashboard** -> **New +** -> **Web Service** (atau **Blueprint**), pilih repo `sriwedari-backend`.
 3. Pastikan environment variables berikut terisi di Render:

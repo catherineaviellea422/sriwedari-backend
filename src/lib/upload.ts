@@ -1,8 +1,11 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import multer from 'multer';
 
-export const UPLOADS_DIR = path.join(process.cwd(), 'public', 'uploads');
+export const UPLOADS_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'sriwedari-uploads')
+  : path.join(process.cwd(), 'public', 'uploads');
 
 export function ensureUploadsDir(): void {
   if (!fs.existsSync(UPLOADS_DIR)) {
